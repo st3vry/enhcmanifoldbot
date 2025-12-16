@@ -1,0 +1,14 @@
+# Configuration file for monitored users
+# The bot will cycle through these users and analyze their recent markets
+
+users:
+  - "BoltonBailey"    # macro/industrial questions tied to lithium production rankings
+  - "JoshDreckmeyr"   # frequent, clearly resolved gold (XAU/USD) price markets
+  - "postjawline"     # materials/science angles that touch copper
+  - "MikhailTal"      # chess and other markets
+  - "trevortaylor"    # additional user
+  - "neweconomicplan" # electric vehicles, energy policy, automotive, politics
+  - "kian_spire"      # technology, cars, electric vehicles, global EV trends
+  - "mndrix"          # business, law & order, Tesla, US policy, cars
+  - "Philip3773733"   # technology, Tesla, cars, Norway, EV adoption
+
