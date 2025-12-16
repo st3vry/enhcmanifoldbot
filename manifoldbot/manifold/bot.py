@@ -153,7 +153,9 @@ class ManifoldBot:
         manifold_api_key: str,
         decision_maker: Union[DecisionMaker, Callable[[Dict[str, Any]], MarketDecision]],
         timeout: int = 30,
-        retry_config: Optional[Dict[str, Any]] = None
+        retry_config: Optional[Dict[str, Any]] = None,
+        writer_kwargs: Optional[Dict[str, Any]] = None,
+        risk_kwargs: Optional[Dict[str, Any]] = None,
     ):
         """
         Initialize the trading bot.
@@ -165,7 +167,22 @@ class ManifoldBot:
             retry_config: Custom retry configuration
         """
         self.reader = ManifoldReader(timeout=timeout, retry_config=retry_config)
-        self.writer = ManifoldWriter(api_key=manifold_api_key, timeout=timeout, retry_config=retry_config)
+        writer_kwargs = writer_kwargs or {}
+        # If no API key provided, default to dry-run mode for safety and local testing
+        if not manifold_api_key and "dry_run" not in writer_kwargs:
+            writer_kwargs["dry_run"] = True
+        self.writer = ManifoldWriter(api_key=manifold_api_key, timeout=timeout, retry_config=retry_config, **writer_kwargs)
+        # Risk manager (optional)
+        if risk_kwargs:
+            try:
+                from ..risk.manager import RiskManager
+
+                self.risk_manager = RiskManager(**risk_kwargs)
+            except Exception:
+                self.logger.warning("Could not initialize RiskManager with provided risk_kwargs")
+                self.risk_manager = None
+        else:
+            self.risk_manager = None
         
         # Set up decision maker
         if callable(decision_maker):
@@ -183,11 +200,18 @@ class ManifoldBot:
             self.logger.addHandler(handler)
             self.logger.setLevel(logging.INFO)
         
-        # Verify authentication
-        if not self.writer.is_authenticated():
-            raise ValueError("Invalid Manifold API key")
+        # Verify authentication only when an API key was provided
+        if manifold_api_key:
+            if not self.writer.is_authenticated():
+                raise ValueError("Invalid Manifold API key")
+        else:
+            self.logger.info("No Manifold API key provided; running in read-only mode.")
         
-        self.logger.info(f"Bot initialized with balance: {self.writer.get_balance():.2f} M$")
+        try:
+            balance = self.writer.get_balance()
+        except Exception:
+            balance = 0.0
+        self.logger.info(f"Bot initialized with balance: {balance:.2f} M$")
     
     def analyze_market(self, market: Dict[str, Any]) -> MarketDecision:
         """
@@ -249,6 +273,15 @@ class ManifoldBot:
         if bet_amount > current_balance:
             self.logger.warning(f"Insufficient balance: {current_balance:.2f} M$ < {bet_amount:.2f} M$")
             return False
+
+        # Risk manager checks (if configured)
+        if getattr(self, "risk_manager", None) is not None:
+            try:
+                if not self.risk_manager.can_place(market.get('id', decision.market_id), float(bet_amount)):
+                    self.logger.info(f"RiskManager blocked bet on {decision.market_id} for amount {bet_amount}")
+                    return False
+            except Exception as e:
+                self.logger.warning(f"RiskManager check failed: {e}")
         
         try:
             # Debug: Log the bet parameters
@@ -266,6 +299,12 @@ class ManifoldBot:
             )
             if decision.reasoning:
                 self.logger.info(f"  Rationale: {decision.reasoning}")
+            # Reserve exposure in RiskManager if present
+            try:
+                if getattr(self, "risk_manager", None) is not None:
+                    self.risk_manager.reserve(decision.market_id, float(bet_amount))
+            except Exception:
+                self.logger.warning("Failed to reserve exposure in RiskManager")
             return True
             
         except Exception as e:

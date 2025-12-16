@@ -61,15 +61,31 @@ class ManifoldReader:
         # Build URL like oreacle-bot does
         url = f"{self.BASE_URL}/{endpoint}"
 
+        import random
+
         for attempt in range(self.retry_config["max_retries"] + 1):
             try:
                 response = self.session.request(method=method, url=url, params=params, json=data, timeout=self.timeout)
 
                 # Check for retryable status codes (don't retry 400 errors - they're client errors)
                 if response.status_code in self.retry_config["retry_on"]:
+                    # If server provided Retry-After header, respect it
+                    retry_after = None
+                    try:
+                        retry_after_header = response.headers.get("Retry-After")
+                        if retry_after_header:
+                            retry_after = float(retry_after_header)
+                    except Exception:
+                        retry_after = None
+
                     if attempt < self.retry_config["max_retries"]:
-                        wait_time = self.retry_config["backoff_factor"] ** attempt
-                        logger.warning(f"Retrying request after {wait_time}s (status: {response.status_code})")
+                        if retry_after is not None:
+                            wait_time = retry_after
+                        else:
+                            # exponential backoff with small jitter
+                            wait_time = (self.retry_config["backoff_factor"] ** attempt) * (1 + random.random() * 0.1)
+
+                        logger.warning(f"Retrying request after {wait_time:.1f}s (status: {response.status_code})")
                         time.sleep(wait_time)
                         continue
                     else:

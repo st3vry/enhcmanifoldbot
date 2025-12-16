@@ -116,10 +116,11 @@ class CommentGenerator:
             comment_parts = []
             
             # Header with probability assessment
-            if prob_diff > 0.1:  # Significant difference
+            # Consider an update when the model differs from market by >= 5%
+            if prob_diff + 1e-9 >= 0.05:  # Significant difference (5% threshold)
                 direction = "higher" if llm_prob > current_probability else "lower"
                 comment_parts.append(
-                    f"📊 **Analysis Update**: My assessment is **{direction}** than the current market price."
+                    f"📊 **Analysis Update**: My assessment is {direction} than the current market price."
                 )
             else:
                 comment_parts.append("📊 **Analysis**: Market price seems reasonable.")

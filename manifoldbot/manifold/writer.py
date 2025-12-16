@@ -28,7 +28,7 @@ class ManifoldWriter(ManifoldReader):
     Requires a Manifold API key for authentication.
     """
 
-    def __init__(self, api_key: str, timeout: int = 30, retry_config: Optional[Dict[str, Any]] = None):
+    def __init__(self, api_key: str, timeout: int = 30, retry_config: Optional[Dict[str, Any]] = None, dry_run: bool = False, starting_balance: Optional[float] = None):
         """
         Initialize ManifoldWriter with API key.
 
@@ -42,10 +42,20 @@ class ManifoldWriter(ManifoldReader):
         self.api_key = api_key
         self.logger = logging.getLogger(__name__)
 
-        # Add authentication header
-        self.session.headers.update({"Authorization": f"Key {api_key}"})
-
-        self.logger.info("ManifoldWriter initialized with API key")
+        # Dry-run mode: don't add authentication header and keep a simulated balance
+        self._dry_run = bool(dry_run)
+        self._has_api_key = bool(api_key)
+        if self._dry_run:
+            # Start simulated balance from parameter or reasonable default
+            self._sim_balance = float(starting_balance) if starting_balance is not None else 100.0
+            self.logger.info(f"ManifoldWriter initialized in dry-run mode (simulated balance={self._sim_balance:.2f})")
+        else:
+            # Add authentication header for real runs only if api_key provided
+            if self._has_api_key:
+                self.session.headers.update({"Authorization": f"Key {api_key}"})
+                self.logger.info("ManifoldWriter initialized with API key")
+            else:
+                self.logger.info("ManifoldWriter initialized without API key (unauthenticated)")
 
     def _make_authenticated_request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
         """
@@ -96,6 +106,27 @@ class ManifoldWriter(ManifoldReader):
             data["limitProb"] = probability
             # Add default expiration for limit orders (6 hours)
             data["expiresMillisAfter"] = 6 * 60 * 60 * 1000
+
+        # Dry-run: simulate a successful bet placement and adjust simulated balance
+        if getattr(self, "_dry_run", False):
+            # Simulate placing the bet (no network side-effects)
+            self.logger.info(f"[dry-run] Simulating bet: market={market_id}, outcome={outcome}, amount={amount}")
+            # Decrement simulated balance conservatively
+            try:
+                self._sim_balance -= float(amount)
+            except Exception:
+                # Fallback: do nothing if conversion fails
+                pass
+
+            simulated_response = {
+                "success": True,
+                "simulated": True,
+                "marketId": market_id,
+                "outcome": outcome,
+                "amount": amount,
+                "balance": getattr(self, "_sim_balance", None),
+            }
+            return simulated_response
 
         try:
             return self._make_authenticated_request("POST", "bet", data=data)
@@ -228,10 +259,17 @@ class ManifoldWriter(ManifoldReader):
 
     def get_me(self) -> Dict[str, Any]:
         """Get current user information."""
+        if getattr(self, "_dry_run", False):
+            # Return a simulated user object
+            return {"username": "dry-run", "balance": getattr(self, "_sim_balance", 0.0), "totalDeposits": 0.0}
+        if not getattr(self, "_has_api_key", False):
+            raise RuntimeError("No API key configured for authenticated requests")
         return self._make_authenticated_request("GET", "me")
 
     def get_balance(self) -> float:
         """Get current user balance."""
+        if getattr(self, "_dry_run", False):
+            return float(getattr(self, "_sim_balance", 0.0))
         user_data = self.get_me()
         return user_data.get("balance", 0.0)
 
@@ -242,10 +280,17 @@ class ManifoldWriter(ManifoldReader):
 
     def is_authenticated(self) -> bool:
         """Check if properly authenticated."""
+        # In dry-run, treat as authenticated
+        if getattr(self, "_dry_run", False):
+            return True
+        if not getattr(self, "_has_api_key", False):
+            return False
         try:
             self.get_me()
             return True
         except requests.RequestException:
+            return False
+        except RuntimeError:
             return False
 
     # Comment operations

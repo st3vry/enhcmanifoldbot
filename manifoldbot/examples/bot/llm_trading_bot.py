@@ -31,9 +31,14 @@ def main(trade_all=False):
     )
     
     # Create bot
+    # Allow dry-run via environment variable for safe testing
+    dry_run = os.getenv("MANIFOLD_DRY_RUN", "0") in ("1", "true", "yes")
+    writer_opts = {"dry_run": True} if dry_run else {}
+
     bot = ManifoldBot(
         manifold_api_key=manifold_api_key,
-        decision_maker=decision_maker
+        decision_maker=decision_maker,
+        writer_kwargs=writer_opts
     )
     
     if trade_all:
